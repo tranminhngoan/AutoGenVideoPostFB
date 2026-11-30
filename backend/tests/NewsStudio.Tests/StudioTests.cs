@@ -64,6 +64,9 @@ public class StudioTests
     [InlineData("""{"status":"completed","videos":[{"type":"url","url":"https://blob.test/v.mp4","mediaType":"video/mp4"}]}""", "completed", "https://blob.test/v.mp4", null, null)]
     [InlineData("""{"status":"completed","videos":[{"type":"base64","data":"AAAA","mediaType":"video/mp4"}]}""", "completed", null, "AAAA", null)]
     [InlineData("""{"status":"error","error":"The request failed because the output video may contain sensitive information"}""", "error", null, null, "The request failed because the output video may contain sensitive information")]
+    // done but filtered: Google's own reason is kept so the owner knows what to change in the prompt
+    [InlineData("""{"status":"completed","videos":[],"providerMetadata":{"google":{"raiMediaFilteredCount":1,"raiMediaFilteredReasons":["Video contains a child"]}}}""", "completed", null, null, "Video contains a child")]
+    [InlineData("""{"status":"completed","videos":[]}""", "completed", null, null, null)]
     public void Status_is_read(string json, string status, string? url, string? data, string? error)
     {
         var s = SeedanceVideoClient.ParseStatus(json);

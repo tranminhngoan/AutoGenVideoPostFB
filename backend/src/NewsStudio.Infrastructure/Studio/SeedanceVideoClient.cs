@@ -206,7 +206,35 @@ public class SeedanceVideoClient
         var error = root.TryGetProperty("error", out var e)
             ? e.ValueKind == JsonValueKind.String ? e.GetString() : e.ValueKind == JsonValueKind.Object ? Str(e, "message") ?? e.GetRawText() : e.GetRawText()
             : null;
+        // "done" without a video = Google's safety filter removed it: keep Google's own words (raiMediaFilteredReasons…)
+        if (error == null && url == null && data == null && status == "completed") error = FilterReasons(root);
         return new JobStatus(status, url, data, mime, error);
+    }
+
+    /// <summary>Every reason text Google / Vercel put in a filtered answer (any depth), e.g. raiMediaFilteredReasons.</summary>
+    public static string? FilterReasons(JsonElement root)
+    {
+        var found = new List<string>();
+        void Walk(JsonElement el, string? key)
+        {
+            switch (el.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    foreach (var p in el.EnumerateObject()) Walk(p.Value, p.Name);
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var x in el.EnumerateArray()) Walk(x, key);
+                    break;
+                case JsonValueKind.String when key != null && (key.Contains("reason", StringComparison.OrdinalIgnoreCase)
+                                                             || key.Contains("filter", StringComparison.OrdinalIgnoreCase)
+                                                             || key.Contains("warning", StringComparison.OrdinalIgnoreCase)
+                                                             || key.Equals("message", StringComparison.OrdinalIgnoreCase)):
+                    if (el.GetString() is { Length: > 0 } s && !found.Contains(s)) found.Add(s);
+                    break;
+            }
+        }
+        Walk(root, null);
+        return found.Count == 0 ? null : string.Join(" · ", found.Take(5));
     }
 
     /// <summary>
@@ -256,8 +284,12 @@ public class SeedanceVideoClient
         }
         if (string.IsNullOrEmpty(status.VideoUrl) && string.IsNullOrEmpty(status.VideoBase64))
             // Google answers "done" with no video when its safety filter removed it (not billed)
-            throw new VideoRejectedException("Veo không trả clip — thường do bộ lọc an toàn của Google chặn (trẻ em, người thật, hành động nguy hiểm…). " +
-                                             "Sửa prompt cảnh này cho nhẹ nhàng hơn rồi tạo lại.");
+        {
+            _logger.LogWarning("Veo returned no clip. Google: {Reason}. Prompt: {Prompt}", status.Error ?? "(không ghi lý do)", prompt.Length > 600 ? prompt[..600] : prompt);
+            throw new VideoRejectedException("Veo không trả clip — bộ lọc an toàn của Google chặn" +
+                (string.IsNullOrWhiteSpace(status.Error) ? " (Google không ghi lý do; hay gặp: trẻ em, người thật / mặt rõ, chữ & biển hiệu, hành động nguy hiểm)" : $" — Google ghi: \"{status.Error}\"") +
+                $". Prompt đã gửi: \"{(prompt.Length > 220 ? prompt[..220] + "…" : prompt)}\". Sửa chỗ đó trong prompt cảnh này rồi tạo lại (phí thật xem ở Vercel → AI Gateway → Usage).");
+        }
         var file = await TakeVideoAsync(status, ct)
                    ?? throw new InvalidOperationException("Không tải được clip từ Vercel — bấm \"Lấy lại clip đã trả tiền\" để thử tải lại (không trả tiền lần nữa).");
         var (video, hadAudio) = await SilentAsync(file.Bytes, ct);
